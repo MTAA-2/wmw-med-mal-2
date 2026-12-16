@@ -70,10 +70,10 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
       <h2 class="form-heading">Get Your Free Case Review</h2>
       <p class="form-sub">Tell us what happened. It takes less than a minute.</p>
       <div class="form-frame">
-        <script>
+       <script>
 (function () {
   "use strict";
-  var config = {"url":"https://forms.mtaa.ai/f/nf_90478c3527e24c8a9d08dc160eeff2ba","formId":4,"title":"Case review form"};
+  var config = {"url":"https://forms.mtaa.ai/f/nf_90478c3527e24c8a9d08dc160eeff2ba?embed=1","formId":4,"title":"Form"};
   var script = document.currentScript;
   if (!script || !script.parentNode) return;
   var url = new URL(config.url);
@@ -224,7 +224,7 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
     clicks.mtaa_fbq = (!blocked() && typeof window.fbq === "function") ? "1" : "0";
     // Which snippet this page has pasted, so a lead whose events look wrong can
     // be traced to a landing page that needs re-copying.
-    clicks.mtaa_v = "2";
+    clicks.mtaa_v = "3";
     // The last six are Facebook's campaign, adset and ad ids in both spellings
     // the ad templates use. An Unbounce page carries them as hidden inputs; a
     // native form has none, so the landing URL is the only place they exist and
@@ -311,6 +311,79 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
     if (before.fbp === after.fbp && before.fbc === after.fbc) return;
     postAttribution();
   }
+  /* mtaa-host:start */
+  var hostOn = true;
+  var hostStarted = false;
+  var hostViewTimer = null;
+  var hostViewObserver = null;
+  var hostViewSeen = false;
+  var hostScrollListener = null;
+  var hostScrollFrame = false;
+  var hostDepth = 0;
+  function hostRun(task) {
+    if (!hostOn) return;
+    try { task(); } catch (_) { hostOn = false; }
+  }
+  function hostPost(message) {
+    if (frame && frame.contentWindow) frame.contentWindow.postMessage(message, origin);
+  }
+  function hostReady() {
+    hostRun(function () {
+      if (hostStarted) return;
+      hostStarted = true;
+      if (window.performance && typeof window.performance.now === "function") {
+        var top = frame.getBoundingClientRect().top + (window.scrollY || 0);
+        hostPost({ type: "mtaa-form:host", e: "host_context", age: Math.round(window.performance.now()), fold: top >= 0 && top <= window.innerHeight });
+      }
+      if (typeof window.IntersectionObserver === "function" && typeof setTimeout === "function" && typeof clearTimeout === "function") {
+        hostViewObserver = new window.IntersectionObserver(function (entries) {
+          hostRun(function () {
+            if (hostViewSeen) return;
+            var visible = entries[0] && entries[0].target === frame && entries[0].intersectionRatio >= 0.5;
+            if (visible && hostViewTimer === null) {
+              hostViewTimer = setTimeout(function () {
+                hostRun(function () {
+                  hostViewTimer = null;
+                  hostViewSeen = true;
+                  if (hostViewObserver) hostViewObserver.disconnect();
+                  hostViewObserver = null;
+                  hostPost({ type: "mtaa-form:host", e: "form_in_view" });
+                });
+              }, 1000);
+            } else if (!visible && hostViewTimer !== null) {
+              clearTimeout(hostViewTimer);
+              hostViewTimer = null;
+            }
+          });
+        }, { threshold: 0.5 });
+        hostViewObserver.observe(frame);
+      }
+      if (typeof window.requestAnimationFrame === "function") {
+        hostScrollListener = function () {
+          hostRun(function () {
+            if (hostScrollFrame) return;
+            hostScrollFrame = true;
+            window.requestAnimationFrame(function () {
+              hostRun(function () {
+                hostScrollFrame = false;
+                var height = document.documentElement.scrollHeight;
+                if (!height) return;
+                var before = hostDepth;
+                hostDepth = Math.max(hostDepth, 100 * ((window.scrollY || 0) + window.innerHeight) / height);
+                [25, 50, 75, 100].forEach(function (depth) {
+                  if (before < depth && hostDepth >= depth) hostPost({ type: "mtaa-form:host", e: "host_scroll", d: depth });
+                });
+                if (hostDepth >= 100) window.removeEventListener("scroll", hostScrollListener);
+              });
+            });
+          });
+        };
+        window.addEventListener("scroll", hostScrollListener, { passive: true });
+        hostScrollListener();
+      }
+    });
+  }
+  /* mtaa-host:end */
   window.addEventListener("message", function (event) {
     if (event.origin !== origin || event.source !== frame.contentWindow) return;
     var data = event.data;
@@ -320,6 +393,7 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
         || !/^[A-Za-z0-9_-]{8,128}$/.test(data.sessionId)) return;
       session = data.sessionId;
       postAttribution();
+      hostReady();
       // One set of re-checks per page, however many times the form announces
       // itself: a remounted iframe must not multiply the timers.
       if (!rechecking && typeof setTimeout === "function") {
