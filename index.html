@@ -70,7 +70,7 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
       <h2 class="form-heading">Get Your Free Case Review</h2>
       <p class="form-sub">Tell us what happened. It takes less than a minute.</p>
       <div class="form-frame">
-      <script>
+     <script>
 (function () {
   "use strict";
   var config = {"url":"https://forms.mtaa.ai/f/nf_90478c3527e24c8a9d08dc160eeff2ba?embed=1","formId":4,"title":"Form"};
@@ -224,7 +224,8 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
     clicks.mtaa_fbq = (!blocked() && typeof window.fbq === "function") ? "1" : "0";
     // Which snippet this page has pasted, so a lead whose events look wrong can
     // be traced to a landing page that needs re-copying.
-    clicks.mtaa_v = "3";
+    clicks.mtaa_v = "4";
+    clicks.mtaa_ce = "1";
     // The last six are Facebook's campaign, adset and ad ids in both spellings
     // the ad templates use. An Unbounce page carries them as hidden inputs; a
     // native form has none, so the landing URL is the only place they exist and
@@ -239,8 +240,8 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
   function trackLead(outcome) {
     if (blocked() || typeof window.fbq !== "function") return;
     try {
-      window.fbq("track", "Lead", {}, { eventID: eventId });
-      if (outcome === "fql") window.fbq("trackCustom", "QualifiedLead", {}, { eventID: eventId + "_q" });
+      if (firstTime("")) window.fbq("trackCustom", "FormComplete", {}, { eventID: eventId });
+      if (outcome === "fql" && firstTime("_q")) window.fbq("trackCustom", "CriteriaMet", {}, { eventID: eventId + "_q" });
     } catch (_) {
       // A broken host pixel must never reach the lander or the form.
     }
@@ -252,6 +253,12 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
     try {
       for (var index = 0; index < events.length; index += 1) {
         var entry = events[index];
+        if (!firstTime(entry.suffix)) continue;
+        if (entry.name === "Lead" || entry.name === "QualifiedLead") {
+          var names = {"Lead":"FormComplete","QualifiedLead":"CriteriaMet"};
+          window.fbq("trackCustom", names[entry.name], {}, { eventID: eventId + entry.suffix });
+          continue;
+        }
         var data = entry.name === "Purchase" ? { value: value, currency: currency } : {};
         window.fbq(entry.standard ? "track" : "trackCustom", entry.name, data, { eventID: eventId + entry.suffix });
       }
@@ -384,7 +391,102 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
     });
   }
   /* mtaa-host:end */
+  /* mtaa-events:start */
+  // Each event-id suffix ("" submitted, "_q" qualified) fires at most once per
+  // page session, whichever message carried it.
+  var firedSuffixes = Object.create(null);
+  function firstTime(suffix) {
+    if (firedSuffixes[suffix] === true) return false;
+    firedSuffixes[suffix] = true;
+    return true;
+  }
+  // The portal's own rule for a name a form may send, written in here so a
+  // message can never hand this page's pixel anything else.
+  var STANDARD_EVENTS = ["AddPaymentInfo","AddToCart","AddToWishlist","CompleteRegistration","Contact","CustomizeProduct","Donate","FindLocation","InitiateCheckout","Lead","Purchase","Schedule","Search","StartTrial","SubmitApplication","Subscribe","ViewContent"];
+  var RESERVED_EVENTS = ["none","pageview"];
+  function standardEvent(name) {
+    return STANDARD_EVENTS.indexOf(name) >= 0;
+  }
+  function sendableEvent(name) {
+    if (typeof name !== "string" || !/^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(name)) return false;
+    var lower = name.toLowerCase();
+    if (RESERVED_EVENTS.indexOf(lower) >= 0) return false;
+    for (var index = 0; index < STANDARD_EVENTS.length; index += 1) {
+      if (STANDARD_EVENTS[index].toLowerCase() === lower) return STANDARD_EVENTS[index] === name;
+    }
+    return true;
+  }
+  var own = Object.prototype.hasOwnProperty;
+  // What the pixel is told for a name at a moment ("" submitted, "_q"
+  // qualified). A custom-pair form's snippet says the pair's own names, on the
+  // same moments the server does (Lead when submitted, QualifiedLead when
+  // qualified): intake pins the pair from this snippet's mtaa_ce, so the
+  // browser and the server always agree.
+  function outboundEvent(name, moment) {
+    if (moment === "" && name === "Lead") return "FormComplete";
+    if (moment === "_q" && name === "QualifiedLead") return "CriteriaMet";
+    return name;
+  }
+  // Each entry is read once, into plain copies, and fired from those copies:
+  // nothing the message holds is read again after it was checked.
+  function namedEvents(data) {
+    var events = data.events;
+    if (Object.keys(data).length !== 4 || !Array.isArray(events) || events.length < 1 || events.length > 4) return null;
+    var checked = [];
+    for (var index = 0; index < events.length; index += 1) {
+      var entry = events[index];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+      var keys = Object.keys(entry);
+      for (var key = 0; key < keys.length; key += 1) {
+        if (keys[key] !== "name" && keys[key] !== "suffix" && keys[key] !== "value") return null;
+      }
+      var name = entry.name;
+      var suffix = entry.suffix;
+      var hasValue = own.call(entry, "value");
+      var value = hasValue ? entry.value : 0;
+      if (!sendableEvent(name) || typeof suffix !== "string"
+        || !/^(|_[a-z0-9]{1,12})$/.test(suffix) || suffix === "_p"
+        || (hasValue && (typeof value !== "number" || !Number.isFinite(value) || value < 0))) return null;
+      checked.push({ name: name, suffix: suffix, hasValue: hasValue, value: value });
+    }
+    return checked;
+  }
+  function fireNamedEvents(events) {
+    if (blocked() || typeof window.fbq !== "function") return;
+    try {
+      for (var index = 0; index < events.length; index += 1) {
+        var entry = events[index];
+        if (!firstTime(entry.suffix)) continue;
+        var name = outboundEvent(entry.name, entry.suffix);
+        var data = entry.hasValue ? { value: entry.value, currency: "USD" } : {};
+        window.fbq(standardEvent(name) ? "track" : "trackCustom", name, data, { eventID: eventId + entry.suffix });
+      }
+    } catch (_) {
+      // A broken host pixel must never reach the lander or the form.
+    }
+  }
+  var PLAN_TRIGGERS = ["submitted", "qualified", "signed"];
+  // The form's plan, written onto the iframe for anyone inspecting the page.
+  function writePlan(data) {
+    var events = data.events;
+    if (Object.keys(data).length !== 4 || !Array.isArray(events) || events.length < 1 || events.length > 3) return;
+    var seen = [];
+    var parts = [];
+    for (var index = 0; index < events.length; index += 1) {
+      var entry = events[index];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry) || Object.keys(entry).length !== 2) return;
+      var trigger = entry.trigger;
+      var name = entry.name;
+      if (PLAN_TRIGGERS.indexOf(trigger) < 0 || seen.indexOf(trigger) >= 0 || !sendableEvent(name)) return;
+      seen.push(trigger);
+      parts.push(trigger + ":" + outboundEvent(name, trigger === "submitted" ? "" : trigger === "qualified" ? "_q" : "_p"));
+    }
+    try { frame.setAttribute("data-mtaa-events", parts.join(" ")); } catch (_) { /* a plan is only a label */ }
+  }
+  /* mtaa-events:end */
   window.addEventListener("message", function (event) {
+    // Nothing a message holds may throw on a client's landing page.
+    try {
     if (event.origin !== origin || event.source !== frame.contentWindow) return;
     var data = event.data;
     if (!data || typeof data !== "object" || Array.isArray(data) || data.formId !== config.formId) return;
@@ -421,7 +523,22 @@ src="https://www.facebook.com/tr?id=165628410899301&ev=ViewContent&noscript=1"
         || (data.outcome !== "fql" && data.outcome !== "valid_non_fql")) return;
       submitted = true;
       trackLead(data.outcome);
+    } else if (data.type === "mtaa-form:events") {
+      // Nothing a message holds may throw on a client's landing page.
+      try {
+        if (!session || data.sessionId !== session) return;
+        var named = namedEvents(data);
+        if (!named) return;
+        submitted = true;
+        fireNamedEvents(named);
+      } catch (_) { /* an unreadable message is ignored */ }
+    } else if (data.type === "mtaa-form:plan") {
+      try {
+        if (!session || data.sessionId !== session) return;
+        writePlan(data);
+      } catch (_) { /* an unreadable plan is ignored */ }
     }
+    } catch (_) { /* an unreadable message is ignored */ }
   });
   script.parentNode.insertBefore(preconnect, script);
   script.parentNode.insertBefore(frame, script);
